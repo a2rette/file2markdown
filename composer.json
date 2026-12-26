@@ -1,9 +1,9 @@
 {
     "name": "a2rette/file2markdown",
-    "description": "Convert documents to clean Markdown in pure PHP: HTML, XLSX and PDF (tagged structure with a layout fallback). Built for RAG and LLM pipelines.",
+    "description": "Convert documents to clean Markdown in pure PHP: HTML, XLSX, CSV and PDF (tagged structure with a layout fallback). Built for RAG and LLM pipelines.",
     "type": "library",
     "license": "MIT",
-    "keywords": ["markdown", "pdf", "pdf-to-markdown", "html-to-markdown", "xlsx", "document-conversion", "rag", "llm"],
+    "keywords": ["markdown", "csv", "pdf", "pdf-to-markdown", "html-to-markdown", "xlsx", "document-conversion", "rag", "llm"],
     "authors": [
         { "name": "a2rette", "homepage": "https://github.com/a2rette" }
     ],

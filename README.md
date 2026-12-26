@@ -1,6 +1,6 @@
 # file2markdown
 
-Convert documents to clean Markdown in pure PHP: HTML, XLSX and PDF (tagged structure with a layout fallback: headings, lists, GFM tables, footnotes). Built for RAG and LLM pipelines. More formats coming.
+Convert documents to clean Markdown in pure PHP: HTML, XLSX, CSV and PDF (tagged structure with a layout fallback: headings, lists, GFM tables, footnotes). Built for RAG and LLM pipelines. More formats coming.
 
 - **Pure PHP**: no binary, no `exec`, no external service. Works on shared hosting.
 - **Structure first**: headings, paragraphs, lists, tables and footnotes are rebuilt, not just the raw text, so that the text can be cut into meaningful passages and quoted.
@@ -32,6 +32,7 @@ The result is `null` when the type is not supported or the content cannot be rea
 Each converter can also be used on its own:
 
 ```php
+use File2Markdown\Csv\CsvConverter;
 use File2Markdown\Html\HtmlConverter;
 use File2Markdown\Pdf\PdfConverter;
 use File2Markdown\Xlsx\XlsxConverter;
@@ -39,6 +40,7 @@ use File2Markdown\Xlsx\XlsxConverter;
 $markdown = (new HtmlConverter())->convert($html, 'https://example.com/page');  // base URL to make links absolute
 ['title' => $title, 'markdown' => $body] = (new HtmlConverter())->extract($html);
 $markdown = (new XlsxConverter())->convertFile('accounts.xlsx');
+$markdown = (new CsvConverter())->convertFile('accounts.csv');
 $markdown = (new PdfConverter())->convertFile('report.pdf');
 $markdown = (new PdfConverter(useTags: false))->convertFile('report.pdf');      // geometric layout only
 ```
@@ -49,6 +51,7 @@ $markdown = (new PdfConverter(useTags: false))->convertFile('report.pdf');      
 | --- | --- | --- |
 | HTML | `text/html`, `application/xhtml+xml` | Main content only (`main`, else a single `article`, else `body`), without menus, banners, scripts, forms and images. Headings, lists, tables (also ARIA tables drawn with `div`s), quotes, code, emphasis, links. The page title becomes a `#` heading. |
 | XLSX | `.xlsx`, `.xlsm` | One `##` section per visible sheet, its data as a GFM table. Values as Excel shows them (number formats, percentages, dates). Hidden rows and sheets, and empty columns, are left out. Single-cell rows at the start and end (title, notes, source) stay as text. |
+| CSV, TSV | `text/csv`, `text/tab-separated-values`, `application/csv`; `application/vnd.ms-excel` unless the content is a binary xls | A GFM table, the first record as header. Delimiter detected (comma, semicolon, tab, pipe), quoted fields with delimiters or line breaks, encoding detected (UTF-8 or Windows-1252). Values as written. Empty records and columns are left out. |
 | PDF | `application/pdf` | See below. |
 | Text | other `text/*` | The text in UTF-8, whitespace normalised. |
 
