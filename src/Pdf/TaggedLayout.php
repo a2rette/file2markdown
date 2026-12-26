@@ -77,9 +77,11 @@ final class TaggedLayout
             return null;
         }
 
+        $figureMcids = [];
+        $this->figureMcids($tree, $tree['type'] === 'Figure', $figureMcids);
         $charCount = 0;
         $orphanCount = 0;
-        $fragments = $this->fragments($pages, $charCount, $orphanCount);
+        $fragments = $this->fragments($pages, $figureMcids, $charCount, $orphanCount);
         $sizeChars = [];                            // size (half points) -> characters of long fragments (paragraphs)
         foreach ($fragments as $byMcid) {
             foreach ($byMcid as $fragment) {
@@ -220,11 +222,33 @@ final class TaggedLayout
     }
 
     /**
+     * Marked contents whose pieces the layout of figures needs (see nodePieces): [page => [mcid => true]] for the MCIDs inside a Figure,
+     * captions excluded (unless they hold a figure themselves).
+     */
+    private function figureMcids(array $node, bool $inFigure, array &$mcids): void
+    {
+        foreach ($node['children'] as $child) {
+            if (isset($child['mcid'])) {
+                if ($inFigure) {
+                    $mcids[$child['page']][$child['mcid']] = true;
+                }
+                continue;
+            }
+            if ($inFigure && $child['type'] === 'Caption') {
+                $this->figureMcids($child, false, $mcids);
+                continue;
+            }
+            $this->figureMcids($child, $inFigure || $child['type'] === 'Figure', $mcids);
+        }
+    }
+
+    /**
      * Text fragments by page and MCID: pieces of the same marked content joined (spaces, line breaks), artifacts excluded.
+     * The fragments of $figureMcids also keep their pieces (geometric layout of figures); the others do not, to save memory.
      * Counts the visible characters ($charCount) and those without MCID ($orphanCount), except in the top and bottom margins
      * (untagged print headers and footers, ignored).
      */
-    private function fragments(array $pages, int &$charCount, int &$orphanCount): array
+    private function fragments(array $pages, array $figureMcids, int &$charCount, int &$orphanCount): array
     {
         $fragments = [];
         foreach ($pages as $pageNumber => $page) {
@@ -248,7 +272,9 @@ final class TaggedLayout
                 } else {
                     $fragments[$pageNumber][$piece['mcid']] = Fragments::fromPiece($piece);
                 }
-                $fragments[$pageNumber][$piece['mcid']]['pieces'][] = $piece;      // geometric layout of figures
+                if (isset($figureMcids[$pageNumber][$piece['mcid']])) {
+                    $fragments[$pageNumber][$piece['mcid']]['pieces'][] = $piece;  // geometric layout of figures
+                }
             }
         }
         return $fragments;

@@ -15,6 +15,7 @@
         "ext-simplexml": "*",
         "ext-xmlreader": "*",
         "ext-zip": "*",
+        "ext-zlib": "*",
         "smalot/pdfparser": "^2.15"
     },
     "require-dev": {

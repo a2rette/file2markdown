@@ -29,21 +29,27 @@ final class GeometricLayout
      */
     public function markdown(array $pages): string
     {
-        $pageSegments = [];
-        $pageBounds = [];
+        // The body size and the repeated headers need all the pages before any page can be laid out. To keep the memory low
+        // (a long document has hundreds of thousands of pieces), each page keeps only its header candidates and its segments
+        // compressed, laid out afterwards one page at a time.
+        $packedSegments = [];
+        $headerKeys = [];
         $sizeChars = [];                    // size (half points) -> characters of running-text segments (60 characters and more): body size
         $sizeCharsAll = [];                 // same, all segments (document without running text)
         foreach ($pages as $pageNumber => $page) {
             $pieces = \array_filter($this->interpreter->pieces($page), fn($piece) => ! $piece['artifact'] && ! $piece['rotated']);
-            $pageSegments[$pageNumber] = $this->segments($this->lines($this->withoutBlanks($pieces)));
-            $pageBounds[$pageNumber] = Fragments::pageBounds($page);
-            foreach ($pageSegments[$pageNumber] as $segment) {
+            $segments = $this->segments($this->lines($this->withoutBlanks($pieces)));
+            unset($pieces);
+            foreach ($segments as $segment) {
                 $key = (string) (\round($segment['size'] * 2) / 2);
                 $sizeCharsAll[$key] = ($sizeCharsAll[$key] ?? 0) + $segment['charCount'];
                 if ($segment['charCount'] >= 60) {
                     $sizeChars[$key] = ($sizeChars[$key] ?? 0) + $segment['charCount'];
                 }
             }
+            $headerKeys[$pageNumber] = $this->headerKeys($segments, Fragments::pageBounds($page));
+            $packedSegments[$pageNumber] = \gzcompress(\serialize($segments), 1);
+            unset($segments);
         }
         if (! $sizeCharsAll) {
             return '';
@@ -54,11 +60,16 @@ final class GeometricLayout
         \arsort($sizeChars);
         $bodySize = (float) \array_key_first($sizeChars);
 
-        $this->removeHeaders($pageSegments, $pageBounds);
+        $headers = $this->repeatedHeaders($headerKeys);
 
         $paragraphs = [];
-        foreach ($pageSegments as $pageNumber => $segments) {
-            foreach ($this->pageBlocks($segments, $bodySize) as $block) {
+        foreach (\array_keys($packedSegments) as $pageNumber) {
+            $segments = \unserialize(\gzuncompress($packedSegments[$pageNumber]));
+            unset($packedSegments[$pageNumber]);
+            foreach (\array_keys($headers[$pageNumber] ?? []) as $segmentIndex) {
+                unset($segments[$segmentIndex]);
+            }
+            foreach ($this->pageBlocks(\array_values($segments), $bodySize) as $block) {
                 $paragraphs[] = $block + ['page' => $pageNumber];
             }
         }
@@ -254,41 +265,54 @@ final class GeometricLayout
     }
 
     /**
-     * Removes headers and footers: segments of the top and bottom margins whose text (digits neutralised) comes back on enough pages.
+     * Header and footer candidates of a page: [segment index => key] for the segments of the top and bottom margins,
+     * the key being their text in lowercase with digits neutralised.
+     *
+     * @param array{0: float, 1: float} $bounds bottom and top of the page
      */
-    private function removeHeaders(array &$pageSegments, array $pageBounds): void
+    private function headerKeys(array $segments, array $bounds): array
     {
-        $pageCount = \count($pageSegments);
+        [$bottom, $top] = $bounds;
+        $margin = ($top - $bottom) * self::HEADER_MARGIN;
+        $keys = [];
+        foreach ($segments as $segmentIndex => $segment) {
+            if ($segment['y'] < $top - $margin && $segment['y'] > $bottom + $margin) {
+                continue;
+            }
+            $keys[$segmentIndex] = \mb_strtolower(\preg_replace('#\d+#u', '#', $segment['text']));
+        }
+        return $keys;
+    }
+
+    /**
+     * Headers and footers to remove: [page => [segment index => true]] for the candidates whose key comes back on enough pages,
+     * and the page numbers. Nothing with fewer than 3 pages.
+     *
+     * @param array<int, array<int, string>> $headerKeys candidates of each page (see headerKeys)
+     */
+    private function repeatedHeaders(array $headerKeys): array
+    {
+        $pageCount = \count($headerKeys);
         if ($pageCount < 3) {
-            return;
+            return [];
         }
         $counts = [];
-        $keys = [];
-        foreach ($pageSegments as $pageNumber => $segments) {
-            [$bottom, $top] = $pageBounds[$pageNumber];
-            $margin = ($top - $bottom) * self::HEADER_MARGIN;
-            foreach ($segments as $segmentIndex => $segment) {
-                if ($segment['y'] < $top - $margin && $segment['y'] > $bottom + $margin) {
-                    continue;
-                }
-                $key = \mb_strtolower(\preg_replace('#\d+#u', '#', $segment['text']));
-                $keys[$pageNumber][$segmentIndex] = $key;
+        foreach ($headerKeys as $pageNumber => $keys) {
+            foreach ($keys as $key) {
                 $counts[$key][$pageNumber] = true;
             }
         }
         $threshold = \max(3, (int) \ceil($pageCount * self::REPETITION_MIN));
-        foreach ($keys as $pageNumber => $bySegment) {
-            foreach ($bySegment as $segmentIndex => $key) {
+        $headers = [];
+        foreach ($headerKeys as $pageNumber => $keys) {
+            foreach ($keys as $segmentIndex => $key) {
                 $isPageNumber = \preg_match('#^(page)?\#((sur|of)\#)?$#', \preg_replace('#[^\p{L}\#]#u', '', $key));
                 if (\count($counts[$key]) >= $threshold || $isPageNumber) {
-                    unset($pageSegments[$pageNumber][$segmentIndex]);
+                    $headers[$pageNumber][$segmentIndex] = true;
                 }
             }
         }
-        foreach ($pageSegments as &$segments) {
-            $segments = \array_values($segments);
-        }
-        unset($segments);
+        return $headers;
     }
 
     /**
