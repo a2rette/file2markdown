@@ -45,6 +45,21 @@ final class PdfConverterTest extends TestCase
         $this->assertStringContainsString("| Name | Role |\n| --- | --- |\n| Alice | Chair |", $markdown);
     }
 
+    public function testLeaderDotsTableTitleAndColumns(): void
+    {
+        $expected = "| Introduction | 3 |\n"
+            . "| --- | --- |\n"
+            . "| Budget | 12 |\n\n"
+            . "Wait... the meeting ended.\n\n"
+            . "**ACTION (2 %)**\n\n"
+            . "Support to the members of the association\n\n"
+            . "| Item | 2025 | 2026 | Share |\n"
+            . "| --- | --- | --- | --- |\n"
+            . "| Members | 120 | 150 | 40 % |\n"
+            . "| Grants | 3000 | 4500 | 60 % |";
+        $this->assertSame($expected, (new PdfConverter())->convertFile(__DIR__ . '/fixtures/layout.pdf'));
+    }
+
     public function testUnreadablePdf(): void
     {
         $this->assertNull((new PdfConverter())->convert('not a pdf'));

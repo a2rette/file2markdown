@@ -16,6 +16,7 @@ final class GeometricLayout
     private const SEGMENT_EM = 1.0;                 // gap (em) beyond which a line is cut into segments (columns, cells)
     private const HEADER_MARGIN = 0.10;             // share of the page height, at the top and bottom, where repeated headers and footers are looked for
     private const REPETITION_MIN = 0.3;             // share of the pages where a header or footer must repeat (and at least 3 pages)
+    private const TABLE_SIZE_RATIO = 1.25;          // lines of a table and its header: sizes within this ratio
 
     private ContentInterpreter $interpreter;
 
@@ -434,7 +435,8 @@ final class GeometricLayout
 
     /**
      * Last line of the table that starts at line $index (at least two lines of several segments, single-segment lines at most
-     * 2 in a row between them: continuation of a cell), $index - 1 if there is none.
+     * 2 in a row between them: continuation of a cell), $index - 1 if there is none. A line that is the title of the next
+     * line of several segments (see isTitleAbove) is not part of its table.
      */
     private function tableEnd(array $lines, int $index): int
     {
@@ -449,6 +451,9 @@ final class GeometricLayout
             $gap = $lines[$next - 1][0]['y'] - $lines[$next][0]['y'];
             if ($gap > 3 * $lines[$next - 1][0]['size']) {
                 break;                                              // large blank: end of the table
+            }
+            if (\count($lines[$next]) >= 2 && $this->isTitleAbove($lines[$end], $lines[$next])) {
+                break;
             }
             if (\count($lines[$next]) >= 2) {
                 $end = $next;
@@ -491,6 +496,12 @@ final class GeometricLayout
             unset($row);
         }
 
+        [$rows, $columns] = $this->withoutComplementaryColumns($rows, $columns);
+        $columnCount = \count($columns);
+        if ($columnCount < 2) {
+            return $this->paragraphs($lines, $bodySize);
+        }
+
         if ($columnCount === 2) {                                   // two columns of long text: not a table
             $lengths = [];
             foreach ($rows as $row) {
@@ -518,6 +529,39 @@ final class GeometricLayout
         }
         $cells = \array_map(fn($row) => \array_map(fn($cell) => Markdown::escapeCell($cell), $row), $rows);
         return [['type' => 'table', 'text' => Markdown::table($cells), 'size' => $bodySize]];
+    }
+
+    /**
+     * Rows and columns of a geometric table, two neighbouring columns merged when no row fills both: a centered header over
+     * right-aligned numbers, page numbers of different widths, do not overlap but are one column. Two real columns are
+     * kept apart by any row (the header, usually) that fills both.
+     *
+     * @return array{0: list<list<string>>, 1: list<array{0: float, 1: float}>}
+     */
+    private function withoutComplementaryColumns(array $rows, array $columns): array
+    {
+        $column = 0;
+        while ($column < \count($columns) - 1) {
+            $isComplementary = true;
+            foreach ($rows as $row) {
+                if ($row[$column] !== '' && $row[$column + 1] !== '') {
+                    $isComplementary = false;
+                    break;
+                }
+            }
+            if (! $isComplementary) {
+                $column++;
+                continue;
+            }
+            foreach ($rows as &$row) {
+                $row[$column] .= $row[$column + 1];
+                \array_splice($row, $column + 1, 1);
+            }
+            unset($row);
+            $columns[$column][1] = $columns[$column + 1][1];
+            \array_splice($columns, $column + 1, 1);
+        }
+        return [$rows, $columns];
     }
 
     /**
@@ -567,12 +611,16 @@ final class GeometricLayout
     }
 
     /**
-     * Is the text line before a table its header? Close (4 sizes at most), its words in at least two columns, not a sentence (no final period).
+     * Is the text line before a table its header? Close (4 sizes at most), in the size of the table (else a title), its words in
+     * at least two columns, not a sentence (no final period).
      */
     private function isHeader(array $segments, array $tableLines): bool
     {
         $first = $tableLines[0][0];
         if ($segments[0]['y'] - $first['y'] > 4 * \max($segments[0]['size'], $first['size'])) {
+            return false;
+        }
+        if (! $this->isSameSize($segments, $tableLines[0])) {
             return false;
         }
         $callPattern = '#' . Footnotes::CALL . '\d{1,3}' . Footnotes::END . '$#';
@@ -588,6 +636,26 @@ final class GeometricLayout
             }
         }
         return \count($touched) >= 2;
+    }
+
+    /**
+     * Is the line $above (its segments) a title over the table line $below rather than a row of its table? In a clearly
+     * different size, and far above (more than 3 times the larger size: a header row is close to the rows under it).
+     */
+    private function isTitleAbove(array $above, array $below): bool
+    {
+        $size = \max(\max(\array_column($above, 'size')), \max(\array_column($below, 'size')));
+        return ! $this->isSameSize($above, $below) && $above[0]['y'] - $below[0]['y'] > 3 * $size;
+    }
+
+    /**
+     * Are two lines (their segments) in about the same size (largest segment size, ratio under TABLE_SIZE_RATIO)?
+     */
+    private function isSameSize(array $segments, array $otherSegments): bool
+    {
+        $size = \max(\array_column($segments, 'size'));
+        $otherSize = \max(\array_column($otherSegments, 'size'));
+        return \max($size, $otherSize) <= self::TABLE_SIZE_RATIO * \min($size, $otherSize);
     }
 
     /**

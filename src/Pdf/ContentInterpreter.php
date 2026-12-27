@@ -29,6 +29,8 @@ final class ContentInterpreter
     private const ITALIC_PATTERN = '#italic|oblique|kursiv#i';
     private const SPACED_LETTERS_MIN = 4;               // letter-spaced text: minimum number of isolated letters
     private const SPACED_GAP_MIN = 0.1;                 // letter-spaced text: minimum gap between letters (em)
+    private const LEADER_MIN = 4;                       // leader dots: minimum number of dots in a row (. · or …)
+    private const LEADER_PATTERN = '#[.·…]{4,}#u';
 
     /** @var \WeakMap<Font, array> */
     private \WeakMap $metrics;
@@ -64,7 +66,68 @@ final class ContentInterpreter
             return [];
         }
         $this->execute($commands, $page, 0);
-        return $this->letterSpacing($this->pieces);
+        return $this->withoutLeaders($this->letterSpacing($this->pieces));
+    }
+
+    /**
+     * Pieces without the leader dots (table of contents, "Revenue ........ 12"): a run of consecutive pieces made only of dots
+     * (. · or …), on the same line and close together, with at least LEADER_MIN dots in all, is removed; the next piece gets
+     * a spaceBefore. Dots drawn in the same string as text were cut apart in addPiece.
+     */
+    private function withoutLeaders(array $pieces): array
+    {
+        $result = [];
+        $count = \count($pieces);
+        $spaceBefore = false;
+        $index = 0;
+        while ($index < $count) {
+            $dots = self::leaderDots($pieces[$index]['text']);
+            if ($dots === 0) {
+                if ($spaceBefore) {
+                    $pieces[$index]['spaceBefore'] = true;
+                }
+                $result[] = $pieces[$index];
+                $spaceBefore = false;
+                $index++;
+                continue;
+            }
+            $end = $index;
+            while ($end + 1 < $count && self::leaderDots($pieces[$end + 1]['text']) > 0 && $this->isNextLeader($pieces[$end], $pieces[$end + 1])) {
+                $end++;
+                $dots += self::leaderDots($pieces[$end]['text']);
+            }
+            if ($dots >= self::LEADER_MIN) {
+                $spaceBefore = true;
+            } else {
+                \array_push($result, ...\array_slice($pieces, $index, $end - $index + 1));
+                $spaceBefore = false;
+            }
+            $index = $end + 1;
+        }
+        return $result;
+    }
+
+    /**
+     * Does the dot piece $next continue the leader of $piece? Same line, size and marked content, gap of less than 1 em.
+     */
+    private function isNextLeader(array $piece, array $next): bool
+    {
+        if (\abs($piece['y'] - $next['y']) > 0.1 || \abs($piece['size'] - $next['size']) > 0.1 || $piece['artifact'] !== $next['artifact']) {
+            return false;
+        }
+        $gap = $next['x0'] - $piece['x1'];
+        return $gap > -0.2 * $piece['size'] && $gap < $piece['size'];
+    }
+
+    /**
+     * Number of dots (. · or …) of a text made only of leader dots and spaces, 0 for any other text.
+     */
+    private static function leaderDots(string $text): int
+    {
+        if (! \preg_match('#^[\s.·…]*[.·…][\s.·…]*$#u', $text)) {
+            return 0;
+        }
+        return \preg_match_all('#[.·…]#u', $text);
     }
 
     /**
@@ -333,12 +396,17 @@ final class ContentInterpreter
     }
 
     /**
-     * Adds the piece of bytes $raw, from advance $start to $end on the current line (text space).
+     * Adds the piece of bytes $raw, from advance $start to $end on the current line (text space). Text and leader dots in
+     * the same piece ("Revenue........"): cut apart, the dots becoming their own piece (removed by withoutLeaders).
      */
-    private function addPiece(Font $font, string $raw, float $start, float $end, bool $spaceBefore): void
+    private function addPiece(Font $font, string $raw, float $start, float $end, bool $spaceBefore, bool $mayCut = true): void
     {
         $text = \str_replace("\t", ' ', $font->decodeContent($raw));
         if ($text === '') {
+            return;
+        }
+        if ($mayCut && \preg_match(self::LEADER_PATTERN, $text) && self::leaderDots($text) === 0) {
+            $this->addLeaderParts($font, $raw, $start, $spaceBefore);
             return;
         }
         $this->pendingSpace = false;
@@ -363,6 +431,50 @@ final class ContentInterpreter
             'mcid' => $mark['mcid'],
             'artifact' => $mark['artifact'],
         ];
+    }
+
+    /**
+     * Adds the piece of bytes $raw (starting at advance $start) cut into runs of dots and runs of other characters, each code
+     * decoded alone; a run of fewer than LEADER_MIN dots stays with its neighbours.
+     */
+    private function addLeaderParts(Font $font, string $raw, float $start, bool $spaceBefore): void
+    {
+        $metrics = $this->metrics($font);
+        $bytes = $metrics['bytes'];
+        $horizontalScale = $this->graphics['Tz'] / 100;
+        $parts = [];                                    // ['raw', 'start', 'end', 'dots' (0: not a leader)]
+        $position = $start;
+        foreach (self::codes($raw, $bytes) as $code) {
+            $codeRaw = ($bytes === 1) ? \chr($code) : \pack('n', $code);
+            $glyph = ($metrics['widths'][$code] ?? $metrics['default']) * $metrics['scale'];
+            $advance = ($glyph * $this->graphics['size'] + $this->graphics['Tc']) * $horizontalScale;
+            $text = $font->decodeContent($codeRaw);
+            $dots = (\trim($text) === '') ? 0 : self::leaderDots($text);
+            $last = \count($parts) - 1;
+            if ($last >= 0 && ($parts[$last]['dots'] > 0) === ($dots > 0)) {
+                $parts[$last]['raw'] .= $codeRaw;
+                $parts[$last]['end'] = $position + $advance;
+                $parts[$last]['dots'] += $dots;
+            } else {
+                $parts[] = ['raw' => $codeRaw, 'start' => $position, 'end' => $position + $advance, 'dots' => $dots];
+            }
+            $position += $advance;
+        }
+
+        $merged = [];                                   // short runs of dots joined to the text around them
+        foreach ($parts as $part) {
+            $isLeader = $part['dots'] >= self::LEADER_MIN;
+            $last = \count($merged) - 1;
+            if ($last >= 0 && ! $isLeader && ! $merged[$last]['leader']) {
+                $merged[$last]['raw'] .= $part['raw'];
+                $merged[$last]['end'] = $part['end'];
+            } else {
+                $merged[] = ['raw' => $part['raw'], 'start' => $part['start'], 'end' => $part['end'], 'leader' => $isLeader];
+            }
+        }
+        foreach ($merged as $rank => $part) {
+            $this->addPiece($font, $part['raw'], $part['start'], $part['end'], $rank === 0 && $spaceBefore, false);
+        }
     }
 
     /**

@@ -4,6 +4,8 @@
  * Generates the PDF fixtures of the tests: php tests/fixtures/generate.php
  * - untagged.pdf: a heading, a paragraph on two lines with a footnote reference, a small table, a footnote.
  * - tagged.pdf: the same kind of content with a structure tree (H1, P, L/LI, Table).
+ * - layout.pdf: leader dots (in the text string, then dot by dot), an ellipsis, a table under a title in a larger size,
+ *   a column whose header does not overlap its values.
  */
 
 /**
@@ -90,4 +92,26 @@ file_put_contents(__DIR__ . '/tagged.pdf', pdf([
     '<< /Type /StructElem /S /TD /P 16 0 R /Pg 3 0 R /K 7 >>',
 ]));
 
-echo "untagged.pdf and tagged.pdf written\n";
+// leader dots in the same string as the text, then drawn dot by dot; a table under a title in a larger size, whose two
+// parts are far apart, with a column whose header does not overlap its values
+$layout = <<<'PDF'
+BT /F1 11 Tf 72 760 Td (Introduction.........................................) Tj 260 0 Td (3) Tj ET
+BT /F1 11 Tf 72 745 Td (Budget) Tj [(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)(.)] TJ 255 0 Td (12) Tj ET
+BT /F1 11 Tf 72 700 Td (Wait... the meeting ended.) Tj ET
+BT /F2 14 Tf 72 640 Td (ACTION) Tj 80 0 Td (\(2 %\)) Tj ET
+BT /F1 14 Tf 72 622 Td (Support to the members of the association) Tj ET
+BT /F2 10 Tf 72 595 Td (Item) Tj 150 0 Td (2025) Tj 100 0 Td (2026) Tj 80 0 Td (Share) Tj ET
+BT /F1 10 Tf 72 582 Td (Members) Tj 150 0 Td (120) Tj 100 0 Td (150) Tj 110 0 Td (40 %) Tj ET
+BT /F1 10 Tf 72 569 Td (Grants) Tj 150 0 Td (3000) Tj 100 0 Td (4500) Tj 110 0 Td (60 %) Tj ET
+PDF;
+
+file_put_contents(__DIR__ . '/layout.pdf', pdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>',
+    ['dict' => '<< >>', 'stream' => $layout],
+    $font,
+    $bold,
+]));
+
+echo "untagged.pdf, tagged.pdf and layout.pdf written\n";
